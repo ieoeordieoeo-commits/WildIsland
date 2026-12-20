@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,
+initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+*{box-sizing:border-box;touch-action:none;
+user-select:none;-webkit-user-select:none}
+body{margin:0;overflow:hidden;background:#182e32;
+font-family:Arial;color:white}
+canvas{display:block}
+#hud{position:fixed;top:12px;left:14px;
+background:#101b20aa;padding:12px;
+border-radius:12px;font-size:14px;line-height:23px}
+#aim{position:fixed;left:50%;top:50%;
+transform:translate(-50%,-50%);font-size:25px}
+#stick{position:fixed;bottom:35px;left:35px;
+width:120px;height:120px;border-radius:50%;
+background:#ffffff24;border:2px solid #ffffff55}
+#knob{position:absolute;left:33px;top:33px;
+width:50px;height:50px;border-radius:50%;
+background:#ffffff85}
+button{position:fixed;border:1px solid #ffffff55;
+border-radius:18px;background:#182724ba;
+color:white;padding:13px;font-size:15px}
+button:active{background:#699d56}
+#hit{right:25px;bottom:34px;width:95px;height:95px;
+border-radius:50%;font-size:18px}
+#build{right:132px;bottom:35px}
+#eat{right:28px;bottom:145px}
+#jump{right:137px;bottom:105px}
+#msg{position:fixed;top:15%;left:50%;
+transform:translateX(-50%);text-align:center;
+text-shadow:1px 2px 3px black;pointer-events:none}
+#time{position:fixed;right:15px;top:15px;
+background:#0006;padding:10px;border-radius:10px}
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<div id="aim">+</div>
+<div id="time"></div>
+<div id="msg">WILD ISLAND — найди дерево</div>
+<div id="stick"><div id="knob"></div></div>
+<button id="hit">Добыть</button>
+<button id="build">🏠 Дом</button>
+<button id="eat">🍎 Еда</button>
+<button id="jump">⬆ Прыжок</button>
+<script src="three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(
+73,innerWidth/innerHeight,.06,180);
+camera.rotation.order="YXZ";
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.4));
+renderer.setSize(innerWidth,innerHeight);
+renderer.domElement.style.position="fixed";
+renderer.domElement.style.inset="0";
+renderer.domElement.style.zIndex="-1";
+document.body.appendChild(renderer.domElement);
+
+const sky=new THREE.Color(0x8fc9e8);
+scene.background=sky;
+scene.fog=new THREE.Fog(sky,35,135);
+
+const sun=new THREE.DirectionalLight(0xffedcb,2);
+scene.add(sun);
+const ambient=new THREE.HemisphereLight(
+0xc4e9ff,0x726344,1.4);
+scene.add(ambient);
+
+let seed=517;
+function rnd(){
+ seed=(seed*16807)%2147483647;
+ return seed/2147483647;
+}
+
+function mesh(geo,color,x,y,z){
+ let obj=new THREE.Mesh(geo,
+ new THREE.MeshLambertMaterial({
+ color:color,flatShading:true}));
+ obj.position.set(x,y,z);
+ scene.add(obj);
+ return obj;
+}
+
+function box(x,y,z,w,h,d,c){
+ return mesh(new THREE.BoxGeometry(w,h,d),c,x,y,z);
+}
+
+function ground(x,z){
+ let r=Math.hypot(x,z);
+ return 1.5+Math.sin(x*.12)*.7+
+ Math.cos(z*.15)*.6+
+ Math.sin((x+z)*.08)*.5-
+ Math.max(0,r-52)*.27;
+}
+
+let terrain=new THREE.PlaneGeometry(150,150,100,100);
+terrain.rotateX(-Math.PI/2);
+let pos=terrain.attributes.position;
+let colors=[];
+for(let i=0;i<pos.count;i++){
+ let x=pos.getX(i),z=pos.getZ(i);
+ let y=ground(x,z);
+ pos.setY(i,y);
+ let c=new THREE.Color(y<.65?0xcdbb83:
+ y>2.5?0x557b36:0x739746);
+ c.multiplyScalar(.88+rnd()*.2);
+ colors.push(c.r,c.g,c.b);
+}
+terrain.setAttribute("color",
+ new THREE.Float32BufferAttribute(colors,3));
+terrain.computeVertexNormals();
+scene.add(new THREE.Mesh(terrain,
+ new THREE.MeshLambertMaterial({
+ vertexColors:true,flatShading:true})));
+
+let sea=mesh(new THREE.PlaneGeometry(500,500),
+0x267f9e,0,0,0);
+sea.rotation.x=-Math.PI/2;
+
+let save={};
+try{
+ save=JSON.parse(localStorage.wildIsland||"{}");
+}catch(e){}
+
+let p=Object.assign({
+ x:0,z:0,hp:100,hunger:100,
+ wood:0,stone:0,food:3,
+ time:8,houses:[],removed:[]
+},save);
+
+let objects=[];
+function resource(x,z,type,id){
+ let y=ground(x,z);
+ let parts=[];
+ if(type==="tree"){
+  let h=3+rnd()*2;
+  parts.push(mesh(
+   new THREE.CylinderGeometry(.18,.3,h,7),
+   0x694427,x,y+h/2,z));
+  for(let j=0;j<3;j++){
+   parts.push(mesh(
+    new THREE.ConeGeometry(1.55-j*.25,2.7,7),
+    [0x245e36,0x347445,0x41834c][j],
+    x,y+h*.58+j*.9,z));
+  }
+ }else if(type==="rock"){
+  let rock=mesh(new THREE.DodecahedronGeometry(.85),
+   0x858681,x,y+.35,z);
+  rock.scale.set(1.3,.85,1);
+  parts.push(rock);
+ }else{
+  parts.push(mesh(
+   new THREE.IcosahedronGeometry(.68),
+   0x397638,x,y+.45,z));
+  for(let j=0;j<6;j++){
+   parts.push(mesh(
+    new THREE.SphereGeometry(.1,5,4),
+    0xe43826,x+Math.sin(j)*.55,
+    y+.75,z+Math.cos(j)*.55));
+  }
+ }
+ if(p.removed.includes(id)){
+  parts.forEach(o=>scene.remove(o));
+ }else{
+  objects.push({x,z,type,parts,id});
+ }
+}
+
+resource(0,-3,"tree",-1);
+resource(3,-2,"rock",-2);
+resource(-3,-2,"berry",-3);
+
+for(let i=0;i<270;i++){
+ let x=rnd()*112-56,z=rnd()*112-56;
+ if(ground(x,z)<.6||Math.hypot(x,z)<5)continue;
+ let r=rnd();
+ resource(x,z,r<.58?"tree":r<.85?"rock":"berry",i);
+}
+
+for(let i=0;i<35;i++){
+ let a=rnd()*Math.PI*2;
+ let x=Math.cos(a)*90,z=Math.sin(a)*90;
+ mesh(new THREE.ConeGeometry(
+  5+rnd()*8,8+rnd()*15,7),
+  0x66756a,x,-2,z);
+}
+
+function house(x,z){
+ let y=ground(x,z);
+ box(x,y+.12,z,4,.24,4,0x795039);
+ box(x,y+1.6,z-2,4,3,.2,0x946339);
+ box(x-2,y+1.6,z,.2,3,4,0x80522f);
+ box(x+2,y+1.6,z,.2,3,4,0x80522f);
+ box(x-1.35,y+1.6,z+2,1.3,3,.2,0x946339);
+ box(x+1.35,y+1.6,z+2,1.3,3,.2,0x946339);
+ box(x,y+2.85,z+2,1.5,.5,.2,0x946339);
+ let roof=mesh(new THREE.ConeGeometry(3.4,1.7,4),
+  0x503429,x,y+3.95,z);
+ roof.rotation.y=Math.PI/4;
+}
+p.houses.forEach(h=>house(h.x,h.z));
+
+let timer;
+function message(text){
+ $("msg").textContent=text;
+ clearTimeout(timer);
+ timer=setTimeout(()=>$("msg").textContent="",2500);
+}
+
+let yaw=0,pitch=0,mx=0,mz=0;
+let jump=0,velocity=0;
+let joystick=null,look=null,lx=0,ly=0;
+
+$("stick").addEventListener("pointerdown",e=>{
+ joystick=e.pointerId;
+ $("stick").setPointerCapture(e.pointerId);
+});
+
+document.addEventListener("pointerdown",e=>{
+ if(e.target!==renderer.domElement&&
+ e.target!==document.body)return;
+ if(e.clientX<innerWidth*.32)return;
+ look=e.pointerId;lx=e.clientX;ly=e.clientY;
+});
+
+document.addEventListener("pointermove",e=>{
+ if(e.pointerId===joystick){
+  let b=$("stick").getBoundingClientRect();
+  let x=e.clientX-b.left-b.width/2;
+  let z=e.clientY-b.top-b.height/2;
+  let len=Math.max(42,Math.hypot(x,z));
+  mx=x/len;mz=z/len;
+  $("knob").style.transform=
+  `translate(${mx*42}px,${mz*42}px)`;
+ }
+ if(e.pointerId===look){
+  yaw-=(e.clientX-lx)*.005;
+  pitch=Math.max(-1.35,Math.min(1.35,
+   pitch-(e.clientY-ly)*.005));
+  lx=e.clientX;ly=e.clientY;
+ }
+});
+
+function release(e){
+ if(e.pointerId===joystick){
+  joystick=null;mx=mz=0;
+  $("knob").style.transform="";
+ }
+ if(e.pointerId===look)look=null;
+}
+document.addEventListener("pointerup",release);
+document.addEventListener("pointercancel",release);
+
+$("hit").onclick=()=>{
+ let nearest=null,dist=3.8;
+ for(let o of objects){
+  let d=Math.hypot(o.x-p.x,o.z-p.z);
+  if(d<dist){dist=d;nearest=o}
+ }
+ if(!nearest)return message("Подойди ближе к ресурсу");
+ if(nearest.type==="tree"){
+  p.wood+=10;message("+10 древесины");
+ }else if(nearest.type==="rock"){
+  p.stone+=5;message("+5 камня");
+ }else{
+  p.food+=3;message("+3 еды");
+ }
+ nearest.parts.forEach(o=>{
+  scene.remove(o);
+  o.geometry.dispose();
+  o.material.dispose();
+ });
+ p.removed.push(nearest.id);
+ objects.splice(objects.indexOf(nearest),1);
+};
+
+$("build").onclick=()=>{
+ if(p.wood<30||p.stone<10)
+ return message("Нужно 30 дерева и 10 камня");
+ let x=p.x-Math.sin(yaw)*4;
+ let z=p.z-Math.cos(yaw)*4;
+ if(ground(x,z)<.8)
+ return message("Здесь нельзя строить");
+ if(p.houses.some(h=>Math.hypot(h.x-x,h.z-z)<5))
+ return message("Слишком близко к другому дому");
+ p.wood-=30;p.stone-=10;
+ house(x,z);p.houses.push({x,z});
+ message("Дом построен!");
+};
+
+$("eat").onclick=()=>{
+ if(p.food<=0)return message("Найди куст с ягодами");
+ p.food--;
+ p.hunger=Math.min(100,p.hunger+30);
+ p.hp=Math.min(100,p.hp+10);
+ message("Ты поел");
+};
+
+$("jump").onclick=()=>{
+ if(jump<=0)velocity=5;
+};
+
+function blocked(x,z){
+ if(ground(x,z)<.15)return true;
+ for(let h of p.houses){
+  let dx=Math.abs(x-h.x),dz=z-h.z;
+  if(Math.abs(dx-2)<.28&&Math.abs(dz)<2.2)
+   return true;
+  if(Math.abs(dz+2)<.28&&dx<2.2)
+   return true;
+  if(Math.abs(dz-2)<.28&&dx<2.2&&dx>.48)
+   return true;
+ }
+ return false;
+}
+
+let clock=new THREE.Clock(),elapsed=0;
+function saveGame(){
+ try{localStorage.wildIsland=JSON.stringify(p)}catch(e){}
+}
+setInterval(saveGame,5000);
+document.addEventListener("visibilitychange",saveGame);
+
+function update(){
+ requestAnimationFrame(update);
+ let dt=Math.min(clock.getDelta(),.05);
+ elapsed+=dt;
+
+ let speed=4.4*dt;
+ let dx=(mx*Math.cos(yaw)+mz*Math.sin(yaw))*speed;
+ let dz=(-mx*Math.sin(yaw)+mz*Math.cos(yaw))*speed;
+ if(!blocked(p.x+dx,p.z))p.x+=dx;
+ if(!blocked(p.x,p.z+dz))p.z+=dz;
+
+ velocity-=12*dt;
+ jump=Math.max(0,jump+velocity*dt);
+ if(jump===0)velocity=0;
+
+ camera.position.set(p.x,
+ ground(p.x,p.z)+1.65+jump,p.z);
+ camera.rotation.set(pitch,yaw,0,"YXZ");
+
+ p.time=(p.time+dt*.08)%24;
+ let a=(p.time-6)/24*Math.PI*2;
+ let daylight=Math.max(0,Math.sin(a));
+ sun.position.set(Math.cos(a)*35,Math.sin(a)*35,15);
+ sun.intensity=daylight*2.3;
+ ambient.intensity=.35+daylight*1.25;
+ sky.setRGB(.025+daylight*.38,
+ .045+daylight*.63,.11+daylight*.79);
+ scene.fog.color.copy(sky);
+ sea.position.y=Math.sin(elapsed)*.06;
+
+ let inside=p.houses.some(h=>
+  Math.abs(h.x-p.x)<1.9&&Math.abs(h.z-p.z)<1.9);
+ p.hunger=Math.max(0,p.hunger-dt*.2);
+ if(p.hunger<=0)p.hp-=dt*2;
+ if(daylight===0&&!inside)p.hp-=dt*.4;
+ if(inside&&p.hunger>30)p.hp=Math.min(100,p.hp+dt);
+
+ if(p.hp<=0){
+  p.x=0;p.z=0;p.hp=100;p.hunger=100;
+  p.wood=p.stone=0;p.food=2;
+  p.time=8;message("Ты погиб. Возрождение...");
+ }
+
+ $("hud").innerHTML=
+ `❤️ ${Math.ceil(p.hp)}　🍗 ${Math.ceil(p.hunger)}
+ <br>🪵 ${p.wood}　🪨 ${p.stone}　🍎 ${p.food}
+ <br>🏠 ${p.houses.length} ${inside?"В укрытии":""}`;
+
+ $("time").textContent=
+ (daylight>0?"☀️ ":"🌙 ")+
+ String(Math.floor(p.time)).padStart(2,"0")+":"+
+ String(Math.floor(p.time%1*60)).padStart(2,"0");
+
+ renderer.render(scene,camera);
+}
+update();
+
+addEventListener("resize",()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
