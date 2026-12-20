@@ -16,16 +16,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Prepare game
+      - name: Prepare project
+        shell: bash
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
+          set -e
           mkdir -p app/src/main/assets
           mkdir -p app/src/main/java/com/wild/island
 
@@ -34,6 +28,8 @@ jobs:
           curl -fL --retry 3 \
             https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js \
             -o app/src/main/assets/three.min.js
+
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -57,9 +53,11 @@ jobs:
           plugins {
               id 'com.android.application' version '8.7.3'
           }
+
           android {
               namespace 'com.wild.island'
               compileSdk 35
+
               defaultConfig {
                   applicationId 'com.wild.island'
                   minSdk 24
@@ -72,21 +70,23 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <application
-              android:label="Wild Island"
-              android:hardwareAccelerated="true"
-              android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
-              <activity
-                android:name=".MainActivity"
-                android:screenOrientation="sensorLandscape"
-                android:configChanges="orientation|screenSize"
-                android:exported="true">
-                <intent-filter>
-                  <action android:name="android.intent.action.MAIN"/>
-                  <category android:name="android.intent.category.LAUNCHER"/>
-                </intent-filter>
-              </activity>
-            </application>
+              <application
+                  android:label="Wild Island"
+                  android:hardwareAccelerated="true"
+                  android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:exported="true">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
           </manifest>
           EOF
 
@@ -124,11 +124,12 @@ jobs:
               @Override
               public void onWindowFocusChanged(boolean focus) {
                   super.onWindowFocusChanged(focus);
+
                   if (focus) {
                       getWindow().getDecorView().setSystemUiVisibility(
-                          View.SYSTEM_UI_FLAG_FULLSCREEN |
-                          View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
-                          View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                          View.SYSTEM_UI_FLAG_FULLSCREEN
+                          | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                          | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                       );
                   }
               }
@@ -144,15 +145,33 @@ jobs:
                   super.onResume();
                   game.onResume();
               }
+
+              @Override
+              protected void onDestroy() {
+                  game.destroy();
+                  super.onDestroy();
+              }
           }
           EOF
 
       - name: Build APK
+        shell: bash
         run: |
-          gradle :app:assembleDebug --no-daemon
+          set -e
+
+          curl -fL --retry 3 \
+            https://services.gradle.org/distributions/gradle-8.9-bin.zip \
+            -o gradle.zip
+
+          unzip -q gradle.zip
+          chmod +x gradle-8.9/bin/gradle
+
+          ./gradle-8.9/bin/gradle :app:assembleDebug --no-daemon
+
           cp app/build/outputs/apk/debug/app-debug.apk WildIsland.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: WildIsland-APK
           path: WildIsland.apk
+          
